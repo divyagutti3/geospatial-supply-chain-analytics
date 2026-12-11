@@ -78,3 +78,118 @@ get_flood_status <- function(lon, lat) {
     return("Unknown")
   })
 }
+
+#Testing
+test_results <- mapply(
+  get_flood_status,
+  candidate_sites$longitude[1:5],
+  candidate_sites$latitude[1:5]
+)
+
+print(test_results)
+
+# Initialize flood classifications
+
+candidate_sites$flood_status <- NA_character_
+
+# Retrieve flood classifications
+
+for (i in seq_len(nrow(candidate_sites))) {
+  
+  candidate_sites$flood_status[i] <-
+    get_flood_status(
+      candidate_sites$longitude[i],
+      candidate_sites$latitude[i]
+    )
+  
+  if (i %% 20 == 0 || i == nrow(candidate_sites)) {
+    
+    message(
+      "Processed ", i,
+      " of ", nrow(candidate_sites),
+      " candidate locations"
+    )
+    
+    # Save intermediate results
+    
+    candidate_sites |>
+      st_drop_geometry() |>
+      select(site_id, flood_status) |>
+      write_csv(
+        "data/raw/flood_query_checkpoint.csv"
+      )
+  }
+  
+  Sys.sleep(0.1)
+}
+
+# Summarize classifications
+
+print(table(candidate_sites$flood_status))
+
+st_write(
+  candidate_sites,
+  "data/processed/candidate_sites_flood.geojson",
+  delete_dsn = TRUE,
+  quiet = TRUE
+)
+
+candidate_sites |>
+  st_drop_geometry() |>
+  write_csv(
+    "output/tables/candidate_flood_status.csv"
+  )
+
+message("Flood hazard screening complete.")
+flood_palette <- colorFactor(
+  palette = c(
+    "#dc2626",
+    "#16a34a",
+    "#94a3b8"
+  ),
+  domain = c(
+    "Within SFHA",
+    "Outside SFHA",
+    "Unknown"
+  ),
+  levels = c(
+    "Within SFHA",
+    "Outside SFHA",
+    "Unknown"
+  )
+)
+
+flood_map <- leaflet(candidate_sites) |>
+  
+  addTiles() |>
+  
+  addCircleMarkers(
+    radius = 5,
+    fillColor = ~flood_palette(flood_status),
+    color = "#ffffff",
+    weight = 1,
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<b>Candidate:</b> ", site_id,
+      "<br><b>County:</b> ", county_name,
+      "<br><b>Flood classification:</b> ",
+      flood_status
+    )
+  ) |>
+  
+  addLegend(
+    pal = flood_palette,
+    values = ~flood_status,
+    title = "Flood hazard classification",
+    position = "bottomright"
+  ) |>
+  
+  addScaleBar(position = "bottomleft")
+
+flood_map
+
+htmlwidgets::saveWidget(
+  flood_map,
+  "output/maps/dfw_flood_screening.html",
+  selfcontained = TRUE
+)
