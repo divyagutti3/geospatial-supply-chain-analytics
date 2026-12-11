@@ -4,25 +4,25 @@
 .Ruserdata
 .Rproj.user/
 
-# Environment variables and API keys
+# Credentials and API keys
 .Renviron
 .env
+
+# Raw geographic datasets
+data/raw/
 
 # R package cache
 renv/library/
 renv/staging/
-
-# Raw geographic data
-data/raw/
 
 # Temporary files
 *.tmp
 *.log
 *.zip
 
-# macOS system files
+# macOS files
 .DS_Store
 
-# Python notebooks and cache (if retained)
+# Python cache
 .ipynb_checkpoints/
 __pycache__/
