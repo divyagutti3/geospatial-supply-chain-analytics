@@ -1,6 +1,7 @@
 
 /* ==================================================
    DFW Logistics Site Selection
+   Geospatial Supply Chain Analytics
    ArcGIS Maps SDK for JavaScript 4.34
    ================================================== */
 
@@ -10,6 +11,7 @@ require([
   "esri/views/MapView",
   "esri/layers/GeoJSONLayer",
   "esri/layers/FeatureLayer",
+  "esri/layers/GraphicsLayer",
   "esri/Graphic",
 
   "esri/widgets/Swipe",
@@ -26,6 +28,7 @@ require([
   MapView,
   GeoJSONLayer,
   FeatureLayer,
+  GraphicsLayer,
   Graphic,
 
   Swipe,
@@ -39,12 +42,82 @@ require([
 ) {
 
   const dataPath = "data/processed/";
-
   const $ = id => document.getElementById(id);
 
 
   // ------------------------------------------------
-  // Suitability symbology
+  // Application state
+  // ------------------------------------------------
+
+  let candidates;
+  let originalFeatures = [];
+  let currentResults = null;
+  let appliedWeights = null;
+
+  let swipe = null;
+  let measurement = null;
+  let featureTable = null;
+
+  let activeTool = null;
+  let comparisonState = null;
+
+  let analysisBusy = false;
+  let ready = false;
+
+
+  // ------------------------------------------------
+  // Planning scenarios
+  // ------------------------------------------------
+
+  const scenarios = {
+
+    default: {
+      highway: 40,
+      market: 20,
+      workforce: 15,
+      flood: 25
+    },
+
+    balanced: {
+      highway: 25,
+      market: 25,
+      workforce: 25,
+      flood: 25
+    },
+
+    transport: {
+      highway: 60,
+      market: 15,
+      workforce: 10,
+      flood: 15
+    },
+
+    market: {
+      highway: 25,
+      market: 50,
+      workforce: 10,
+      flood: 15
+    },
+
+    workforce: {
+      highway: 25,
+      market: 15,
+      workforce: 45,
+      flood: 15
+    },
+
+    flood: {
+      highway: 25,
+      market: 15,
+      workforce: 10,
+      flood: 50
+    }
+
+  };
+
+
+  // ------------------------------------------------
+  // Cartographic symbology
   // ------------------------------------------------
 
   const suitabilityColors = {
@@ -64,6 +137,7 @@ require([
 
       type: "simple-marker",
       style: "circle",
+
       color: color,
       size: 9,
 
@@ -103,7 +177,7 @@ require([
   const boundaries = new GeoJSONLayer({
 
     url: dataPath + "dfw_tracts.geojson",
-    title: "Study area census tracts",
+    title: "Census tract boundaries",
 
     renderer: {
 
@@ -148,7 +222,6 @@ require([
     popupTemplate: {
 
       title: "{FULLNAME}",
-
       content: "Primary transportation network."
 
     }
@@ -162,7 +235,7 @@ require([
     title: "Population density",
 
     visible: false,
-    opacity: 0.75,
+    opacity: 0.80,
 
     popupTemplate: {
 
@@ -181,13 +254,12 @@ require([
 
           {
             fieldName: "total_population",
-            label: "Population"
+            label: "Total population"
           },
 
           {
             fieldName: "population_density",
             label: "People per square mile",
-
             format: {
               digitSeparator: true,
               places: 1
@@ -209,7 +281,7 @@ require([
     title: "Working-age population density",
 
     visible: false,
-    opacity: 0.75,
+    opacity: 0.80,
 
     popupTemplate: {
 
@@ -250,8 +322,18 @@ require([
   });
 
 
+  // Top ten highlighting layer
+
+  const topCandidatesLayer = new GraphicsLayer({
+
+    title: "Top ten candidates",
+    listMode: "hide"
+
+  });
+
+
   // ------------------------------------------------
-  // Map initialization
+  // Initialize map
   // ------------------------------------------------
 
   const map = new Map({
@@ -259,17 +341,22 @@ require([
     basemap: "gray-vector",
 
     layers: [
+
       population,
       workforce,
       boundaries,
-      highways
+      highways,
+      topCandidatesLayer
+
     ]
 
   });
 
+
   const view = new MapView({
 
     container: "mapView",
+
     map: map,
 
     center: [-96.97, 32.95],
@@ -281,8 +368,6 @@ require([
 
   });
 
-
-  // Add standard navigation tools
 
   view.ui.add(
     new Home({ view: view }),
@@ -299,7 +384,7 @@ require([
 
 
   // ------------------------------------------------
-  // Candidate popup configuration
+  // Candidate popup
   // ------------------------------------------------
 
   const candidatePopup = {
@@ -312,9 +397,15 @@ require([
 
       fieldInfos: [
 
-        { fieldName: "rank", label: "Rank" },
+        {
+          fieldName: "rank",
+          label: "Rank"
+        },
 
-        { fieldName: "county_name", label: "County" },
+        {
+          fieldName: "county_name",
+          label: "County"
+        },
 
         {
           fieldName: "suitability_score",
@@ -340,14 +431,22 @@ require([
 
         {
           fieldName: "population_density",
-          label: "People per sq. mile",
-          format: { places: 1, digitSeparator: true }
+          label: "People per square mile",
+
+          format: {
+            places: 1,
+            digitSeparator: true
+          }
         },
 
         {
           fieldName: "workforce_density",
-          label: "Working-age people per sq. mile",
-          format: { places: 1, digitSeparator: true }
+          label: "Working-age people per square mile",
+
+          format: {
+            places: 1,
+            digitSeparator: true
+          }
         },
 
         {
@@ -363,28 +462,15 @@ require([
 
 
   // ------------------------------------------------
-  // Application state
-  // ------------------------------------------------
-
-  let candidates;
-  let originalFeatures = [];
-
-  let swipe = null;
-  let measurement = null;
-  let featureTable = null;
-
-  let activeTool = null;
-  let comparisonState = null;
-
-
-  // ------------------------------------------------
-  // Load original candidate dataset
+  // Load candidate dataset
   // ------------------------------------------------
 
   async function loadCandidates() {
 
     const response = await fetch(
+
       dataPath + "candidate_suitability.geojson"
+
     );
 
     if (!response.ok) {
@@ -397,7 +483,9 @@ require([
 
     const geojson = await response.json();
 
+
     originalFeatures = geojson.features.map(
+
       (feature, index) => new Graphic({
 
         geometry: {
@@ -414,16 +502,15 @@ require([
         attributes: {
 
           ...feature.properties,
+
           OBJECTID: index + 1
 
         }
 
       })
+
     );
 
-
-    // Explicit field definitions prevent ambiguity
-    // when the original dataset contains null values.
 
     const stringFields = [
 
@@ -440,9 +527,11 @@ require([
 
       "latitude",
       "longitude",
+
       "highway_distance_miles",
       "population_density",
       "workforce_density",
+
       "highway_score",
       "market_score",
       "workforce_score",
@@ -450,6 +539,7 @@ require([
       "suitability_score"
 
     ];
+
 
     const fields = [
 
@@ -484,9 +574,6 @@ require([
     ];
 
 
-    // Client-side FeatureLayer supports dynamic edits
-    // and the ArcGIS FeatureTable widget.
-
     candidates = new FeatureLayer({
 
       title: "Candidate suitability",
@@ -496,9 +583,10 @@ require([
       ),
 
       fields: fields,
-      objectIdField: "OBJECTID",
 
+      objectIdField: "OBJECTID",
       geometryType: "point",
+
       spatialReference: { wkid: 4326 },
 
       renderer: suitabilityRenderer,
@@ -508,60 +596,115 @@ require([
 
     map.add(candidates);
 
+    map.reorder(
+      topCandidatesLayer,
+      map.layers.length - 1
+    );
+
     await candidates.load();
 
   }
 
 
   // ------------------------------------------------
-  // Demographic map renderers
+  // Configure demographic symbology
   // ------------------------------------------------
 
   async function configureDemographics() {
 
     await Promise.all([
+
       population.load(),
       workforce.load()
+
     ]);
 
     const populationResult =
-      await colorRendererCreator.createClassBreaksRenderer({
+      await colorRendererCreator
+        .createClassBreaksRenderer({
 
-        layer: population,
-        view: view,
+          layer: population,
+          view: view,
 
-        field: "population_density",
+          field: "population_density",
 
-        classificationMethod: "quantile",
-        numClasses: 5,
-        theme: "high-to-low"
+          classificationMethod: "quantile",
+          numClasses: 5,
+          theme: "high-to-low"
 
-      });
+        });
 
-    population.renderer = populationResult.renderer;
+    population.renderer =
+      populationResult.renderer;
 
 
     const workforceResult =
-      await colorRendererCreator.createClassBreaksRenderer({
+      await colorRendererCreator
+        .createClassBreaksRenderer({
 
-        layer: workforce,
-        view: view,
+          layer: workforce,
+          view: view,
 
-        field: "workforce_density",
+          field: "workforce_density",
 
-        classificationMethod: "quantile",
-        numClasses: 5,
-        theme: "high-to-low"
+          classificationMethod: "quantile",
+          numClasses: 5,
+          theme: "high-to-low"
 
-      });
+        });
 
-    workforce.renderer = workforceResult.renderer;
+    workforce.renderer =
+      workforceResult.renderer;
+
+
+    // Apply restrained demographic palettes
+
+    const populationColors = [
+
+      "#ECE8DF",
+      "#CFC5B6",
+      "#B1A28D",
+      "#8E806E",
+      "#625647"
+
+    ];
+
+    const workforceColors = [
+
+      "#EEF0E9",
+      "#D5DFCD",
+      "#B2C5A6",
+      "#809C75",
+      "#526B55"
+
+    ];
+
+    function recolor(layer, colors) {
+
+      const renderer = layer.renderer.clone();
+
+      renderer.classBreakInfos.forEach(
+        (info, index) => {
+
+          if (colors[index]) {
+            info.symbol.color = colors[index];
+          }
+
+        }
+      );
+
+      layer.renderer = renderer;
+
+    }
+
+    recolor(population, populationColors);
+    recolor(workforce, workforceColors);
 
   }
 
 
   // ------------------------------------------------
-  // Read and display suitability weights
+  // Suitability weight controls
   // ------------------------------------------------
 
   const weightInputs = {
@@ -573,45 +716,162 @@ require([
 
   };
 
+
   function getWeights() {
 
     return Object.fromEntries(
 
       Object.entries(weightInputs).map(
-        ([key, input]) => [key, Number(input.value)]
+
+        ([key, input]) => [
+          key,
+          Number(input.value)
+        ]
+
       )
 
     );
 
   }
 
+
   function displayWeights() {
 
     const weights = getWeights();
+
     const total = Suitability.totalWeight(weights);
 
-    Object.entries(weights).forEach(([key, value]) => {
+    const colors = {
 
-      $(key + "Value").textContent = value + "%";
+      highway: "#526B55",
+      market: "#ADC2A3",
+      workforce: "#B78A73",
+      flood: "#D9B9A5"
 
-    });
+    };
 
-    $("totalWeight").textContent = total + "%";
+    const normalizedBar = $("normalizedWeights");
 
-    $("totalWeight").style.color =
-      total === 100 ? "#526B55" : "#9A6048";
+    normalizedBar.replaceChildren();
+
+    Object.entries(weights).forEach(
+      ([key, value]) => {
+
+        const percentage =
+          total > 0 ? value / total * 100 : 0;
+
+        $(key + "Value").textContent =
+
+          percentage.toFixed(1) + "%";
+
+        const segment =
+          document.createElement("span");
+
+        segment.style.width =
+          percentage + "%";
+
+        segment.style.background =
+          colors[key];
+
+        segment.title =
+          key + ": " + percentage.toFixed(1) + "%";
+
+        normalizedBar.appendChild(segment);
+
+      }
+    );
+
+    $("totalWeight").textContent =
+
+      total > 0 ? "100%" : "0%";
 
   }
 
+
+  function setControlsDisabled(disabled) {
+
+    Object.values(weightInputs).forEach(input => {
+
+      input.disabled = disabled;
+
+    });
+
+    $("scenarioSelect").disabled = disabled;
+    $("updateButton").disabled = disabled;
+    $("resetButton").disabled = disabled;
+
+    $("downloadButton").disabled =
+      disabled || !currentResults;
+
+  }
+
+
   Object.values(weightInputs).forEach(input => {
 
-    input.addEventListener("input", displayWeights);
+    input.addEventListener("input", () => {
+
+      $("scenarioSelect").value = "custom";
+
+      displayWeights();
+
+      $("statusMessage").textContent =
+
+        "Weights changed. Apply the analysis to update results.";
+
+    });
+
+  });
+
+
+  $("scenarioSelect").addEventListener(
+    "change",
+    () => {
+
+      const scenario = $("scenarioSelect").value;
+
+      if (!scenarios[scenario]) return;
+
+      Object.entries(scenarios[scenario])
+        .forEach(([key, value]) => {
+
+          weightInputs[key].value = value;
+
+        });
+
+      displayWeights();
+      updateAnalysis();
+
+    }
+  );
+
+
+  $("updateButton").addEventListener(
+
+    "click",
+    () => updateAnalysis()
+
+  );
+
+
+  $("resetButton").addEventListener("click", () => {
+
+    Object.entries(Suitability.defaultWeights)
+      .forEach(([key, value]) => {
+
+        weightInputs[key].value = value;
+
+      });
+
+    $("scenarioSelect").value = "default";
+
+    displayWeights();
+    updateAnalysis();
 
   });
 
 
   // ------------------------------------------------
-  // Update summary statistics
+  // Summary statistics
   // ------------------------------------------------
 
   function updateSummary(results) {
@@ -623,27 +883,178 @@ require([
       results.ranked.length;
 
     $("highCount").textContent =
+
       results.ranked.filter(item =>
 
-        item.attributes.suitability_class === "Very High"
+        item.attributes.suitability_class ===
+        "Very High"
 
       ).length;
 
     const counties = new Set(
 
-      results.all.map(
-        item => item.attributes.county_name
+      results.all.map(item =>
+
+        item.attributes.county_name
+
       ).filter(Boolean)
 
     );
 
-    $("countyCount").textContent = counties.size;
+    $("countyCount").textContent =
+      counties.size;
 
   }
 
 
   // ------------------------------------------------
-  // Candidate ranking table
+  // Dynamic suitability distribution chart
+  // ------------------------------------------------
+
+  function updateSuitabilityChart(results) {
+
+    const chart = $("suitabilityChart");
+
+    chart.replaceChildren();
+
+    const categories = [
+
+      "Very High",
+      "High",
+      "Moderate",
+      "Low",
+      "Very Low",
+      "Unclassified"
+
+    ];
+
+    const total = results.all.length;
+
+    categories.forEach(category => {
+
+      const count = results.all.filter(item =>
+
+        item.attributes.suitability_class === category
+
+      ).length;
+
+      const percentage =
+        total > 0 ? count / total * 100 : 0;
+
+
+      const row = document.createElement("div");
+
+      row.className = "chart-row";
+
+
+      const label = document.createElement("span");
+
+      label.textContent = category;
+
+
+      const track = document.createElement("div");
+
+      track.className = "chart-track";
+
+
+      const bar = document.createElement("div");
+
+      bar.className = "chart-bar";
+
+      bar.style.width = percentage + "%";
+
+      bar.style.background =
+        suitabilityColors[category];
+
+      track.appendChild(bar);
+
+
+      const countLabel =
+        document.createElement("span");
+
+      countLabel.className = "chart-count";
+      countLabel.textContent = count;
+
+
+      const percentageLabel =
+        document.createElement("span");
+
+      percentageLabel.className =
+        "chart-percentage";
+
+      percentageLabel.textContent =
+        percentage.toFixed(1) + "%";
+
+
+      row.append(
+
+        label,
+        track,
+        countLabel,
+        percentageLabel
+
+      );
+
+      chart.appendChild(row);
+
+    });
+
+
+    $("chartNote").textContent =
+
+      results.ranked.length +
+      " ranked locations · " +
+
+      (total - results.ranked.length) +
+      " unclassified";
+
+  }
+
+
+  // ------------------------------------------------
+  // Highlight top ten candidates
+  // ------------------------------------------------
+
+  function highlightTopCandidates(results) {
+
+    topCandidatesLayer.removeAll();
+
+    const graphics = results.ranked
+      .slice(0, 10)
+      .map(item => new Graphic({
+
+        geometry: item.feature.geometry,
+
+        symbol: {
+
+          type: "simple-marker",
+          style: "circle",
+
+          size: 17,
+
+          color: [0, 0, 0, 0],
+
+          outline: {
+
+            color: "#303D35",
+            width: 1.8
+
+          }
+
+        }
+
+      }));
+
+    topCandidatesLayer.addMany(graphics);
+
+    topCandidatesLayer.visible =
+      candidates.visible;
+
+  }
+
+
+  // ------------------------------------------------
+  // Candidate rankings
   // ------------------------------------------------
 
   function addCell(row, text, className = "") {
@@ -653,7 +1064,9 @@ require([
     cell.textContent = text ?? "—";
 
     if (className) {
+
       cell.className = className;
+
     }
 
     row.appendChild(cell);
@@ -662,50 +1075,88 @@ require([
 
   }
 
+
   function updateRankingTable(ranked) {
 
     const body = $("rankingBody");
 
     body.replaceChildren();
 
+
     ranked.slice(0, 10).forEach(item => {
 
       const a = item.attributes;
+
       const row = document.createElement("tr");
+
 
       addCell(row, a.rank);
 
+
       const siteCell = addCell(row, "");
 
-      const siteButton = document.createElement("button");
+      const siteButton =
+        document.createElement("button");
 
       siteButton.className = "site-link";
+
       siteButton.textContent = a.site_id;
 
-      siteButton.addEventListener("click", async () => {
+      siteButton.addEventListener("click", () => {
 
-        await zoomToSite(a.OBJECTID);
+        zoomToSite(a.OBJECTID);
 
       });
 
       siteCell.appendChild(siteButton);
 
+
       addCell(row, a.county_name);
 
-      addCell(row, a.nearest_highway || "Unnamed road");
+      addCell(
+
+        row,
+        a.nearest_highway || "Unnamed road"
+
+      );
 
       addCell(
+
         row,
         Number(a.highway_distance_miles).toFixed(2)
+
       );
 
       addCell(row, a.flood_status);
 
-      addCell(
+
+      const scoreCell = addCell(
+
         row,
         a.suitability_score.toFixed(2),
         "score-cell"
+
       );
+
+
+      const scoreTrack =
+        document.createElement("div");
+
+      scoreTrack.className = "score-track";
+
+
+      const scoreFill =
+        document.createElement("div");
+
+      scoreFill.className = "score-fill";
+
+      scoreFill.style.width =
+        a.suitability_score + "%";
+
+      scoreTrack.appendChild(scoreFill);
+
+      scoreCell.appendChild(scoreTrack);
+
 
       body.appendChild(row);
 
@@ -716,82 +1167,112 @@ require([
 
   async function zoomToSite(objectId) {
 
-    const result = await candidates.queryFeatures({
+    try {
 
-      objectIds: [objectId],
-      outFields: ["*"],
-      returnGeometry: true
+      const result = await candidates.queryFeatures({
 
-    });
+        objectIds: [objectId],
+        outFields: ["*"],
+        returnGeometry: true
 
-    const feature = result.features[0];
+      });
 
-    if (!feature) return;
+      const feature = result.features[0];
 
-    candidates.visible = true;
-    $("toggleSites").checked = true;
+      if (!feature) return;
 
-    $("mapView").scrollIntoView({
-      behavior: "smooth",
-      block: "center"
-    });
 
-    await view.goTo({
+      candidates.visible = true;
+      topCandidatesLayer.visible = true;
 
-      target: feature.geometry,
-      zoom: 13
+      $("toggleSites").checked = true;
 
-    });
 
-    view.openPopup({
+      $("mapView").scrollIntoView({
 
-      features: [feature],
-      location: feature.geometry
+        behavior: "smooth",
+        block: "center"
 
-    });
+      });
+
+
+      await view.goTo({
+
+        target: feature.geometry,
+        zoom: 13
+
+      });
+
+
+      view.openPopup({
+
+        features: [feature],
+
+        location: feature.geometry
+
+      });
+
+    } catch (error) {
+
+      console.error(error);
+
+    }
 
   }
 
 
   // ------------------------------------------------
-  // Dynamic suitability calculation
+  // Apply suitability model
   // ------------------------------------------------
 
   async function updateAnalysis() {
 
+    if (!ready || analysisBusy) return;
+
     const weights = getWeights();
+
     const total = Suitability.totalWeight(weights);
+
 
     if (total <= 0) {
 
       $("statusMessage").textContent =
-        "Please assign a positive weight to at least one criterion.";
+
+        "Assign a positive weight to at least one criterion.";
 
       return;
 
     }
 
-    $("updateButton").disabled = true;
+
+    analysisBusy = true;
+
+    setControlsDisabled(true);
 
     $("statusMessage").textContent =
       "Updating candidate scores…";
 
+
     try {
 
       const results = Suitability.rankFeatures(
+
         originalFeatures,
         weights
+
       );
 
-      const updates = results.all.map(item =>
 
-        new Graphic({
+      const updates = results.all.map(
+
+        item => new Graphic({
 
           geometry: item.feature.geometry,
 
           attributes: {
 
-            OBJECTID: item.attributes.OBJECTID,
+            OBJECTID:
+              item.attributes.OBJECTID,
 
             suitability_score:
               item.attributes.suitability_score,
@@ -799,7 +1280,8 @@ require([
             suitability_class:
               item.attributes.suitability_class,
 
-            rank: item.attributes.rank
+            rank:
+              item.attributes.rank
 
           }
 
@@ -807,78 +1289,102 @@ require([
 
       );
 
+
       const editResults = await candidates.applyEdits({
 
         updateFeatures: updates
 
       });
 
-      const failed = editResults.updateFeatureResults
-        .filter(result => result.error);
 
-      if (failed.length > 0) {
+      const failures =
+
+        editResults.updateFeatureResults.filter(
+
+          result => result.error
+
+        );
+
+
+      if (failures.length > 0) {
 
         throw new Error(
-          failed.length + " candidate updates failed."
+
+          failures.length +
+          " candidate updates failed."
+
         );
 
       }
 
+
+      // Save the applied analytical scenario
+
+      currentResults = results;
+
+      appliedWeights = Object.fromEntries(
+
+        Object.entries(weights).map(
+
+          ([key, value]) => [
+
+            key,
+            value / total * 100
+
+          ]
+
+        )
+
+      );
+
+
+      const selected = $("scenarioSelect");
+
+      $("activeScenario").textContent =
+
+        selected.options[selected.selectedIndex].text;
+
+
+      // Refresh all analytical outputs
+
       updateSummary(results);
+
       updateRankingTable(results.ranked);
+
+      updateSuitabilityChart(results);
+
+      highlightTopCandidates(results);
+
 
       if (featureTable) {
         featureTable.refresh();
       }
 
+
       $("statusMessage").textContent =
-
-        total === 100
-
-          ? "Analysis updated."
-
-          : "Analysis updated using normalized weights.";
+        "Analysis updated successfully.";
 
     } catch (error) {
 
       console.error(error);
 
       $("statusMessage").textContent =
+
         "Unable to update the analysis. Check the browser console.";
 
     } finally {
 
-      $("updateButton").disabled = false;
+      analysisBusy = false;
+
+      setControlsDisabled(false);
 
     }
 
   }
 
 
-  $("updateButton").addEventListener(
-    "click",
-    updateAnalysis
-  );
-
-  $("resetButton").addEventListener("click", () => {
-
-    Object.entries(
-      Suitability.defaultWeights
-    ).forEach(([key, value]) => {
-
-      weightInputs[key].value = value;
-
-    });
-
-    displayWeights();
-
-    updateAnalysis();
-
-  });
-
-
   // ------------------------------------------------
-  // Layer visibility controls
+  // Map layer controls
   // ------------------------------------------------
 
   function connectLayers() {
@@ -893,17 +1399,31 @@ require([
 
     ];
 
+
     layerControls.forEach(([id, layer]) => {
 
       $(id).addEventListener("change", event => {
 
+        const checked = event.target.checked;
+
+
         if (activeTool === "swipe") {
+
           closeTools();
+
         }
 
-        layer.visible = event.target.checked;
 
-        $(id).checked = layer.visible;
+        layer.visible = checked;
+
+        $(id).checked = checked;
+
+
+        if (id === "toggleSites") {
+
+          topCandidatesLayer.visible = checked;
+
+        }
 
       });
 
@@ -913,7 +1433,7 @@ require([
 
 
   // ------------------------------------------------
-  // Close or reset active spatial tools
+  // Close spatial tools
   // ------------------------------------------------
 
   function closeTools() {
@@ -922,9 +1442,11 @@ require([
 
       view.ui.remove(swipe);
       swipe.destroy();
+
       swipe = null;
 
     }
+
 
     if (comparisonState) {
 
@@ -934,15 +1456,27 @@ require([
       workforce.visible =
         comparisonState.workforce;
 
+      candidates.visible =
+        comparisonState.candidates;
+
+      topCandidatesLayer.visible =
+        comparisonState.candidates;
+
+
       $("togglePopulation").checked =
         population.visible;
 
       $("toggleWorkforce").checked =
         workforce.visible;
 
+      $("toggleSites").checked =
+        candidates.visible;
+
+
       comparisonState = null;
 
     }
+
 
     if (measurement) {
 
@@ -953,6 +1487,7 @@ require([
 
     }
 
+
     $("attributeSection").hidden = true;
 
     activeTool = null;
@@ -962,7 +1497,7 @@ require([
 
   // ------------------------------------------------
   // Widget 1: Swipe
-  // Compare two demographic indicators
+  // Demographic comparison
   // ------------------------------------------------
 
   $("compareButton").addEventListener("click", () => {
@@ -974,20 +1509,30 @@ require([
 
     }
 
+
     closeTools();
+
 
     comparisonState = {
 
       population: population.visible,
-      workforce: workforce.visible
+      workforce: workforce.visible,
+      candidates: candidates.visible
 
     };
+
 
     population.visible = true;
     workforce.visible = true;
 
+    candidates.visible = false;
+    topCandidatesLayer.visible = false;
+
+
     $("togglePopulation").checked = true;
     $("toggleWorkforce").checked = true;
+    $("toggleSites").checked = false;
+
 
     swipe = new Swipe({
 
@@ -1005,14 +1550,25 @@ require([
 
     activeTool = "swipe";
 
+
     $("statusMessage").textContent =
-      "Compare population density on the left with working-age density on the right.";
+
+      "Left: population density (brown). Right: working-age density (green).";
+
+
+    $("mapView").scrollIntoView({
+
+      behavior: "smooth",
+      block: "center"
+
+    });
 
   });
 
 
   // ------------------------------------------------
   // Widget 2: DistanceMeasurement2D
+  // Geographic distance measurement
   // ------------------------------------------------
 
   $("measureButton").addEventListener("click", () => {
@@ -1026,6 +1582,7 @@ require([
 
     closeTools();
 
+
     measurement = new DistanceMeasurement2D({
 
       view: view,
@@ -1033,21 +1590,29 @@ require([
 
     });
 
-    view.ui.add(
-      measurement,
-      "top-right"
-    );
+    view.ui.add(measurement, "top-right");
 
     activeTool = "measurement";
 
+
     $("statusMessage").textContent =
-      "Use the measurement tool to explore geographic distances.";
+
+      "Measure straight-line geographic distances using the map tool.";
+
+
+    $("mapView").scrollIntoView({
+
+      behavior: "smooth",
+      block: "center"
+
+    });
 
   });
 
 
   // ------------------------------------------------
   // Widget 3: FeatureTable
+  // Interactive candidate attributes
   // ------------------------------------------------
 
   $("tableButton").addEventListener("click", () => {
@@ -1062,6 +1627,7 @@ require([
     closeTools();
 
     $("attributeSection").hidden = false;
+
 
     if (!featureTable) {
 
@@ -1078,9 +1644,11 @@ require([
         visibleElements: {
 
           menuItems: {
+
             clearSelection: true,
             refreshData: true,
             toggleColumns: true
+
           }
 
         }
@@ -1089,7 +1657,9 @@ require([
 
     }
 
+
     activeTool = "table";
+
 
     $("attributeSection").scrollIntoView({
 
@@ -1112,6 +1682,167 @@ require([
 
 
   // ------------------------------------------------
+  // CSV export
+  // ------------------------------------------------
+
+  function downloadResults() {
+
+    if (!currentResults || !appliedWeights) return;
+
+
+    const fields = [
+
+      "rank",
+      "site_id",
+      "county_name",
+
+      "latitude",
+      "longitude",
+
+      "nearest_highway",
+      "highway_distance_miles",
+
+      "population_density",
+      "workforce_density",
+      "flood_status",
+
+      "highway_score",
+      "market_score",
+      "workforce_score",
+      "flood_score",
+
+      "suitability_score",
+      "suitability_class",
+
+      "highway_weight_pct",
+      "market_weight_pct",
+      "workforce_weight_pct",
+      "flood_weight_pct"
+
+    ];
+
+
+    function escapeCSV(value) {
+
+      if (value === null || value === undefined) {
+
+        return "";
+
+      }
+
+      let text = String(value);
+
+      if (
+
+        typeof value === "string" &&
+        /^[=+\-@\t\r]/.test(text)
+
+      ) {
+
+        text = "'" + text;
+
+      }
+
+      return '"' +
+        text.replace(/"/g, '""') +
+        '"';
+
+    }
+
+
+    const unranked = currentResults.all.filter(
+
+      item => item.attributes.rank === null
+
+    );
+
+
+    const records = [
+
+      ...currentResults.ranked,
+      ...unranked
+
+    ];
+
+
+    const lines = [
+
+      fields.join(","),
+
+      ...records.map(item => {
+
+        const attributes = {
+
+          ...item.attributes,
+
+          highway_weight_pct:
+            appliedWeights.highway,
+
+          market_weight_pct:
+            appliedWeights.market,
+
+          workforce_weight_pct:
+            appliedWeights.workforce,
+
+          flood_weight_pct:
+            appliedWeights.flood
+
+        };
+
+        return fields.map(
+
+          field => escapeCSV(attributes[field])
+
+        ).join(",");
+
+      })
+
+    ];
+
+
+    const blob = new Blob(
+
+      [lines.join("\r\n")],
+
+      { type: "text/csv;charset=utf-8;" }
+
+    );
+
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+
+    link.download =
+      "dfw_distribution_center_suitability.csv";
+
+    document.body.appendChild(link);
+
+    link.click();
+    link.remove();
+
+
+    setTimeout(
+
+      () => URL.revokeObjectURL(url),
+      1000
+
+    );
+
+  }
+
+
+  $("downloadButton").addEventListener(
+
+    "click",
+    downloadResults
+
+  );
+
+
+  // ------------------------------------------------
   // Methodology dialog
   // ------------------------------------------------
 
@@ -1120,6 +1851,7 @@ require([
     $("aboutDialog").showModal();
 
   });
+
 
   $("closeAbout").addEventListener("click", () => {
 
@@ -1134,13 +1866,19 @@ require([
 
   async function initialize() {
 
-    $("updateButton").disabled = true;
-    $("resetButton").disabled = true;
+    setControlsDisabled(true);
+
     $("tableButton").disabled = true;
     $("compareButton").disabled = true;
+    $("measureButton").disabled = true;
+
+    $("togglePopulation").disabled = true;
+    $("toggleWorkforce").disabled = true;
+
 
     $("statusMessage").textContent =
       "Loading geographic datasets…";
+
 
     try {
 
@@ -1148,15 +1886,40 @@ require([
 
       await loadCandidates();
 
+
+      // Fit the initial map to candidate locations
+
+      const candidateExtent =
+        await candidates.queryExtent();
+
+      if (candidateExtent.extent) {
+
+        await view.goTo(
+
+          candidateExtent.extent.expand(1.12),
+
+          { animate: false }
+
+        );
+
+      }
+
+
       connectLayers();
+
+      displayWeights();
+
+      ready = true;
+
 
       await updateAnalysis();
 
-      $("resetButton").disabled = false;
-      $("tableButton").disabled = false;
 
-      // Initialize demographic comparison separately,
-      // so a renderer error does not disable the core app.
+      $("tableButton").disabled = false;
+      $("measureButton").disabled = false;
+
+
+      // Demographic comparison is initialized separately
 
       try {
 
@@ -1164,20 +1927,29 @@ require([
 
         $("compareButton").disabled = false;
 
+        $("togglePopulation").disabled = false;
+        $("toggleWorkforce").disabled = false;
+
       } catch (error) {
 
         console.error(
+
           "Demographic renderer error:",
           error
+
         );
 
         $("statusMessage").textContent =
+
           "Candidate analysis ready. Demographic comparison could not initialize.";
 
       }
 
+
       console.log(
+
         "DFW Logistics Site Selection initialized."
+
       );
 
     } catch (error) {
@@ -1185,11 +1957,13 @@ require([
       console.error(error);
 
       $("statusMessage").textContent =
+
         "Application initialization failed. Check the browser console.";
 
     }
 
   }
+
 
   initialize();
 
