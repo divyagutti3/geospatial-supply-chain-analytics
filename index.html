@@ -1,0 +1,430 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+  <meta charset="UTF-8">
+
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1.0">
+
+  <title>DFW Logistics Site Selection</title>
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Lora:wght@400;500;600&display=swap"
+        rel="stylesheet">
+
+  <!-- ArcGIS Maps SDK for JavaScript -->
+  <link rel="stylesheet"
+        href="https://js.arcgis.com/4.34/esri/themes/light/main.css">
+
+  <script src="https://js.arcgis.com/4.34/"></script>
+
+  <!-- Application stylesheet -->
+  <link rel="stylesheet" href="css/style.css">
+
+</head>
+
+<body>
+
+  <!-- Header -->
+
+  <header class="site-header">
+
+    <div class="header-meta">
+      <span>GEOSPATIAL / 01</span>
+      <span>North Texas · 2026</span>
+    </div>
+
+    <div class="header-main">
+
+      <div>
+        <h1>Distribution center site selection</h1>
+
+        <p class="subtitle">
+          Dallas–Fort Worth, Texas
+        </p>
+      </div>
+
+      <nav>
+        <button id="aboutButton" type="button">
+          Methodology &amp; about
+        </button>
+      </nav>
+
+    </div>
+
+  </header>
+
+
+  <!-- Summary statistics -->
+
+  <section class="summary-strip">
+
+    <div class="stat">
+      <span class="stat-value" id="candidateCount">—</span>
+      <span class="stat-label">Candidate locations</span>
+    </div>
+
+    <div class="stat">
+      <span class="stat-value" id="rankedCount">—</span>
+      <span class="stat-label">Ranked locations</span>
+    </div>
+
+    <div class="stat">
+      <span class="stat-value" id="highCount">—</span>
+      <span class="stat-label">Very high suitability</span>
+    </div>
+
+    <div class="stat">
+      <span class="stat-value" id="countyCount">—</span>
+      <span class="stat-label">Counties</span>
+    </div>
+
+  </section>
+
+
+  <!-- Main application -->
+
+  <main class="workspace">
+
+    <aside class="sidebar">
+
+      <section class="sidebar-section">
+
+        <span class="section-number">01 / PARAMETERS</span>
+
+        <h2>What matters most?</h2>
+
+        <p class="description">
+          Adjust the relative importance of each criterion
+          to explore alternative location priorities.
+        </p>
+
+        <div class="criterion">
+
+          <label for="highwayWeight">
+            Highway proximity
+            <output id="highwayValue">40%</output>
+          </label>
+
+          <input type="range"
+                 id="highwayWeight"
+                 min="0" max="100"
+                 value="40" step="5">
+
+        </div>
+
+        <div class="criterion">
+
+          <label for="marketWeight">
+            Market potential
+            <output id="marketValue">20%</output>
+          </label>
+
+          <input type="range"
+                 id="marketWeight"
+                 min="0" max="100"
+                 value="20" step="5">
+
+        </div>
+
+        <div class="criterion">
+
+          <label for="workforceWeight">
+            Workforce availability
+            <output id="workforceValue">15%</output>
+          </label>
+
+          <input type="range"
+                 id="workforceWeight"
+                 min="0" max="100"
+                 value="15" step="5">
+
+        </div>
+
+        <div class="criterion">
+
+          <label for="floodWeight">
+            Flood hazard screening
+            <output id="floodValue">25%</output>
+          </label>
+
+          <input type="range"
+                 id="floodWeight"
+                 min="0" max="100"
+                 value="25" step="5">
+
+        </div>
+
+        <div class="weight-total">
+          <span>Total weight</span>
+          <strong id="totalWeight">100%</strong>
+        </div>
+
+        <button class="primary-button" id="updateButton">
+          Update analysis
+        </button>
+
+        <button class="text-button" id="resetButton">
+          Restore default weights
+        </button>
+
+        <p id="statusMessage" role="status"></p>
+
+      </section>
+
+
+      <!-- Map layer controls -->
+
+      <section class="sidebar-section">
+
+        <span class="section-number">02 / EXPLORE</span>
+
+        <h2>Map layers</h2>
+
+        <label class="layer-option">
+          <input type="checkbox" id="toggleSites" checked>
+          Candidate suitability
+        </label>
+
+        <label class="layer-option">
+          <input type="checkbox" id="toggleRoads" checked>
+          Primary highways
+        </label>
+
+        <label class="layer-option">
+          <input type="checkbox" id="toggleCounties" checked>
+          Study area boundaries
+        </label>
+
+        <label class="layer-option">
+          <input type="checkbox" id="togglePopulation">
+          Population density
+        </label>
+
+        <label class="layer-option">
+          <input type="checkbox" id="toggleWorkforce">
+          Working-age population density
+        </label>
+
+      </section>
+
+
+      <!-- Spatial tools -->
+
+      <section class="sidebar-section">
+
+        <span class="section-number">03 / SPATIAL TOOLS</span>
+
+        <button class="tool-button" id="compareButton">
+          Compare demographic layers
+          <span>›</span>
+        </button>
+
+        <button class="tool-button" id="measureButton">
+          Measure distance
+          <span>›</span>
+        </button>
+
+        <button class="tool-button" id="tableButton">
+          Explore candidate attributes
+          <span>›</span>
+        </button>
+
+        <button class="text-button" id="clearTools">
+          Close active tools
+        </button>
+
+      </section>
+
+    </aside>
+
+
+    <!-- Map -->
+
+    <section class="map-section">
+
+      <div class="map-heading">
+
+        <div>
+          <span class="section-number">THE STUDY AREA</span>
+          <h2>Geography of suitability</h2>
+        </div>
+
+        <span class="map-caption">
+          5 km candidate grid
+        </span>
+
+      </div>
+
+      <div id="mapView"></div>
+
+      <!-- Suitability legend -->
+
+      <div class="legend">
+
+        <span class="legend-title">Suitability score</span>
+
+        <div class="legend-scale">
+          <span style="background:#B78A73"></span>
+          <span style="background:#D9B9A5"></span>
+          <span style="background:#E8E3C8"></span>
+          <span style="background:#ADC2A3"></span>
+          <span style="background:#526B55"></span>
+        </div>
+
+        <div class="legend-labels">
+          <span>0 · Very low</span>
+          <span>100 · Very high</span>
+        </div>
+
+        <div class="unknown-key">
+          <span></span> Unclassified
+        </div>
+
+      </div>
+
+      <p class="map-note">
+        Candidate locations are hypothetical screening points,
+        not verified industrial properties.
+      </p>
+
+    </section>
+
+  </main>
+
+
+  <!-- Findings and rankings -->
+
+  <section class="findings">
+
+    <span class="section-number">04 / FINDINGS</span>
+
+    <h2>Candidate rankings</h2>
+
+    <p class="description">
+      The ten highest-scoring locations under the current
+      suitability criteria. Select a location to explore
+      it on the map.
+    </p>
+
+    <div class="table-scroll">
+
+      <table>
+
+        <thead>
+          <tr>
+            <th>Rank</th>
+            <th>Candidate</th>
+            <th>County</th>
+            <th>Nearest highway</th>
+            <th>Distance (mi)</th>
+            <th>Flood classification</th>
+            <th>Score / 100</th>
+          </tr>
+        </thead>
+
+        <tbody id="rankingBody"></tbody>
+
+      </table>
+
+    </div>
+
+    <section id="attributeSection" hidden>
+
+      <h3>Complete candidate dataset</h3>
+
+      <div id="featureTable"></div>
+
+    </section>
+
+  </section>
+
+
+  <!-- Methodology dialog -->
+
+  <dialog id="aboutDialog">
+
+    <span class="section-number">RESEARCH NOTES</span>
+
+    <h2>About this project</h2>
+
+    <p>
+      This application explores potential distribution center
+      locations across Collin, Dallas, Denton and Tarrant
+      counties in North Texas.
+    </p>
+
+    <h3>Methodology</h3>
+
+    <p>
+      Candidate locations were generated systematically at
+      five-kilometer intervals. Each location was evaluated
+      using highway proximity, population density,
+      working-age population density and FEMA flood
+      hazard classifications.
+    </p>
+
+    <p>
+      Continuous indicators were normalized to a 0–100
+      scale and combined through a weighted suitability model.
+      Unknown flood classifications remain unranked.
+    </p>
+
+    <h3>Limitations</h3>
+
+    <p>
+      Highway proximity represents straight-line distance,
+      not driving time. Demographic indicators are proxies
+      for market potential and workforce availability.
+      Zoning, land costs and parcel availability are not
+      included in this preliminary screening model.
+    </p>
+
+    <p>
+      Locations outside a Special Flood Hazard Area
+      are not necessarily free from flood risk.
+    </p>
+
+    <h3>Data sources</h3>
+
+    <p>
+      U.S. Census Bureau, 2020–2024 ACS five-year estimates;
+      2024 TIGER/Line geographic data; FEMA National Flood
+      Hazard Layer.
+    </p>
+
+    <button class="primary-button" id="closeAbout">
+      Close
+    </button>
+
+  </dialog>
+
+
+  <!-- Footer -->
+
+  <footer>
+
+    <span>Designed and developed by Divya Gutti · 2026</span>
+
+    <span>Census · TIGER/Line · FEMA · Esri</span>
+
+    <a href="https://github.com/divyagutti3/geospatial-supply-chain-analytics"
+       target="_blank"
+       rel="noopener noreferrer">
+      Project repository ↗
+    </a>
+
+  </footer>
+
+  <script src="js/suitability.js"></script>
+  <script src="js/app.js"></script>
+
+</body>
+
+</html>
